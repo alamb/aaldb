@@ -45,9 +45,9 @@ Here is the high level design (source [architecture.monojson](images/architectur
           │                                      │                                     │                      
           │                                      ▼                                     │                      
           │  ┌──────────────────────────────────────────────────────────────────────┐  │         Data files   
-          │  │                                                                      │  │        Parquet CSV   
+          │  │ DataFusion (SessionContext)                                          │  │        Parquet CSV   
           │  │                                                                      │  │─────▶   JSON Avro    
-          │  │ D┌──────────────────────────────┐  ┌──────────────────────────────┐  │  │        S3 GCS HTTP   
+          │  │  ┌──────────────────────────────┐  ┌──────────────────────────────┐  │  │        S3 GCS HTTP   
           │  │  │      datafusion-variant      │  │      datafusion-tracing      │  │  │                      
           │  │  │     (Variant functions)      │  │ (planning + operator spans)  │  │  │                      
           │  │  └──────────────────────────────┘  └──────────────────────────────┘  │  │                      
@@ -64,7 +64,7 @@ Here is the high level design (source [architecture.monojson](images/architectur
                                 ▼             replay              ▼                                           
                     ┌──────────────────────┐          ┌──────────────────────┐                                
                     │   traces/*.parquet   │ ─ ─ ─ ─ ▶│    Jaeger (OTLP)     │                                
-                    └──────────────────────┘          └──────────────────────┘                                
+                    └──────────────────────┘          └──────────────────────┘                                                          
 ```
 
 See [DESIGN.md](DESIGN.md) for more details.
