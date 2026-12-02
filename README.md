@@ -1,18 +1,14 @@
 # aaldb: Andrew Lamb's Personal Database
 
-This is a personal project of [alamb] to showcase building a personal analytic
-system using [Apache DataFusion] and its ecosystem, and the
-[datafusion-cookbook] of recipes for building such systems.
+[alamb]'s personal project / showcase for building a personal analytic system
+using [Apache DataFusion] and its ecosystem via [datafusion-cookbook].
 
-DataFusion is part of the [composable data systems] trend where you build a
-custom analytic system by combining open source components. This trend has
-accelerated with the advent of coding agents that make it easier than ever to
-assemble such systems.
+DataFusion is part of the [composable data systems] trend of building a custom
+analytic system by combining open source components, which has been turbocharged 
+with the advent of coding agents.
 
 This crate also serves as a playground for DataFusion and related crates and a
 way to test the recipes and refine requirements upstream.
-
-
 
 ## Features:
 
@@ -36,7 +32,42 @@ recipes: [`tracing`], [`variant`]
 
 ## Design
 
-See [DESIGN.md](DESIGN.md) for how these are built.
+Here is the high level design (source [architecture.monojson](images/architecture.monojson)):
+
+```text
+          ┌────────────────────────────────────────────────────────────────────────────┐                      
+          │ aaldb                                                                      │                      
+          │                                                                            │                      
+          │  ┌──────────────────────────────────────────────────────────────────────┐  │                      
+          │  │                                 REPL                                 │  │                      
+  SQL     │  │                           (datafusion-cli)                           │  │                      
+      ───▶│  └──────────────────────────────────────────────────────────────────────┘  │                      
+          │                                      │                                     │                      
+          │                                      ▼                                     │                      
+          │  ┌──────────────────────────────────────────────────────────────────────┐  │         Data files   
+          │  │                                                                      │  │        Parquet CSV   
+          │  │                                                                      │  │─────▶   JSON Avro    
+          │  │ D┌──────────────────────────────┐  ┌──────────────────────────────┐  │  │        S3 GCS HTTP   
+          │  │  │      datafusion-variant      │  │      datafusion-tracing      │  │  │                      
+          │  │  │     (Variant functions)      │  │ (planning + operator spans)  │  │  │                      
+          │  │  └──────────────────────────────┘  └──────────────────────────────┘  │  │                      
+          │  │                                                                      │  │                      
+          │  │  ┌──────────────────────────────┐                                    │  │                      
+          │  │  │  instrumented-object-store   │                                    │  │                      
+          │  │  │ (object store request spans) │                                    │  │                      
+          │  │  └──────────────────────────────┘                                    │  │                      
+          │  └──────────────────────────────────────────────────────────────────────┘  │                      
+          │                                                                            │                      
+          └────────────────────────────────────────────────────────────────────────────┘                      
+                                │                                 │                                           
+                                │                                 │                                           
+                                ▼             replay              ▼                                           
+                    ┌──────────────────────┐          ┌──────────────────────┐                                
+                    │   traces/*.parquet   │ ─ ─ ─ ─ ▶│    Jaeger (OTLP)     │                                
+                    └──────────────────────┘          └──────────────────────┘                                
+```
+
+See [DESIGN.md](DESIGN.md) for more details.
 
 ## Roadmap
 * Auto complete
