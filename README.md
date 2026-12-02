@@ -12,10 +12,6 @@ assemble such systems.
 This crate also serves as a playground for DataFusion and related crates and a
 way to test the recipes and refine requirements upstream.
 
-[alamb]: https://github.com/alamb
-[Apache DataFusion]: https://datafusion.apache.org/
-[composable data systems]: https://www.vldb.org/pvldb/vol16/p2679-pedreira.pdf
-[datafusion-cookbook]: https://github.com/datafusion-contrib/datafusion-cookbook
 
 
 ## Features:
@@ -46,6 +42,12 @@ See [DESIGN.md](DESIGN.md) for how these are built.
 * Auto complete
 * Persistent catalog
 
+
+
+[alamb]: https://github.com/alamb
+[Apache DataFusion]: https://datafusion.apache.org/
+[composable data systems]: https://www.vldb.org/pvldb/vol16/p2679-pedreira.pdf
+[datafusion-cookbook]: https://github.com/datafusion-contrib/datafusion-cookbook
 [`base`]: https://github.com/datafusion-contrib/datafusion-cookbook/blob/main/recipes/base.md
 [`cli`]: https://github.com/datafusion-contrib/datafusion-cookbook/blob/main/recipes/cli.md
 [`repl`]: https://github.com/datafusion-contrib/datafusion-cookbook/blob/main/recipes/repl.md
