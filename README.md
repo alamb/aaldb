@@ -10,7 +10,25 @@ with the advent of coding agents.
 This crate also serves as a playground for DataFusion and related crates and a
 way to test the recipes and refine requirements upstream.
 
-## Features:
+## Getting started
+
+Install the CLI from this checkout with `cargo install --path . --locked`.
+Run `aaldb` to start the prompt. End SQL input with a semicolon, use `\?`
+for prompt commands, and use `\q` to quit. The interactive prompt saves
+history in `.history` in the current directory.
+
+```shell
+aaldb -c "SELECT 1 AS answer"
+aaldb -f query.sql
+echo "SELECT 1;" | aaldb
+aaldb --trace -c "SELECT sum(x) FROM generate_series(1, 1000) AS t(x)"
+aaldb -c "SELECT name, duration_ns FROM 'traces/' ORDER BY start_time"
+```
+
+See [USAGE.md](USAGE.md) for command-line help and [TRACING.md](TRACING.md)
+for the trace schema, SQL examples, and collector replay.
+
+## Features
 
 Here are the features of this project and corresponding cookbook recipes used to implement them
 
@@ -24,7 +42,7 @@ recipes: [`base`], [`cli`], [`repl`], [`variant`]
 
 ### Tracing and Performance Analysis
 
-* `--trace`, records a performance trace of each statement and saves the spans as Apache Parquet files with Variant columns
+* `--trace`, records a performance trace of each SQL input and saves the spans as Apache Parquet files with Variant columns
 * Saved traces can be queried with SQL, and replayed into a collector such as Jaeger for later analysis (`aaldb replay`)
 * With `--otlp`, sends spans live to a collector such as Jaeger
 
@@ -67,7 +85,7 @@ Here is the high level design (source [architecture.monojson](images/architectur
                     └──────────────────────┘          └──────────────────────┘                                                          
 ```
 
-See [DESIGN.md](DESIGN.md) for more details.
+Known upstream limitations and their tickets are tracked in [WORKAROUNDS.md](WORKAROUNDS.md).
 
 ## Roadmap
 * Auto complete

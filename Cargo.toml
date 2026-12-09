@@ -1,0 +1,33 @@
+[package]
+name = "aaldb"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Query local and remote files with DataFusion and trace SQL execution"
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+clap = { version = "=4.6.6", features = ["derive"] }
+datafusion = { version = "=56.0.0", features = ["avro"] }
+datafusion-cli = "=56.0.0"
+datafusion-tracing = "=56.0.0"
+datafusion-variant = "=56.0.0"
+futures = "0.3"
+instrumented-object-store = "=56.0.0"
+opentelemetry = "=0.31.0"
+opentelemetry-otlp = { version = "=0.31.1", features = ["grpc-tonic"] }
+opentelemetry_sdk = { version = "=0.31.0", features = ["rt-tokio"] }
+parquet = { version = "=60.2.0", features = ["variant_experimental"] }
+parquet-variant = "=60.2.0"
+parquet-variant-compute = "=60.2.0"
+rustyline = "=19.0.0"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+tracing = "0.1"
+tracing-opentelemetry = "=0.32.1"
+tracing-subscriber = "0.3"
+url = "2"
+
+[profile.dev]
+debug = 0

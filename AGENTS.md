@@ -2,16 +2,20 @@
 
 Instructions for coding agents working on aaldb.
 
-## Start with the design
+## Keep documentation with the implementation
 
-The design is in [DESIGN.md](DESIGN.md). Read it before changing code.
+Read [README.md](README.md) for the architecture. Keep implementation details
+in the relevant modules and dependencies in Cargo.toml.
 
-- Implement what DESIGN.md describes. If the code needs to differ from it,
-  update DESIGN.md in the same change and say so in your final report.
-- Items under "Open questions" are the user's to decide. Ask rather than
-  picking one silently.
-- Items under "To confirm while building" must be checked when the
-  relevant code is written; record the result in DESIGN.md.
+When changing CLI flags, commands, or help text, regenerate [USAGE.md](USAGE.md)
+from the actual `aaldb --help` output in the same change. From the repo root:
+
+```sh
+{ printf '# aaldb --help\n\n```text\n'; cargo run --quiet -- --help; printf '```\n'; } > USAGE.md
+```
+
+Keep the trace format, file lifecycle, query examples, and replay behavior in
+[TRACING.md](TRACING.md). Check changes to these contracts through the CLI.
 
 ## Use the cookbook recipes
 
@@ -36,7 +40,7 @@ accepting a limitation, pinning around a bug), do not do it quietly:
 1. **Mark the code** with a comment starting `UPSTREAM(W<n>):` that says
    what is missing and what the code could be replaced with once it
    exists.
-2. **Add a row** to the "Upstream workarounds" table in DESIGN.md: the
+2. **Add a row** to the "Upstream workarounds" table in [WORKAROUNDS.md](WORKAROUNDS.md): the
    workaround, what is missing, which repository it belongs in, and the
    ticket link (or "None yet").
 3. **Tell the user** in your final report, with enough detail to file an
