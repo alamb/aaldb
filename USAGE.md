@@ -13,7 +13,7 @@ Commands:
 Options:
   -c <SQL>               Run SQL and exit (repeatable)
   -f <FILE>              Run a SQL file and exit
-      --trace            Save query spans as Parquet files
+      --trace[=<TRACE>]  Start with query tracing enabled (toggle with \tracing during the session) [default: true] [possible values: true, false]
       --trace-dir <DIR>  Directory for saved traces [default: ./traces]
       --otlp             Send live spans to OTEL_EXPORTER_OTLP_ENDPOINT (default http://localhost:4317)
   -h, --help             Print help

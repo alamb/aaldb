@@ -12,12 +12,14 @@ use opentelemetry_sdk::trace::{
 };
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::prelude::*;
+use tracing_subscriber::{Registry, reload};
 
 use self::exporter::ParquetExporter;
 
 pub struct Tracing {
     provider: SdkTracerProvider,
-    parquet: Option<ParquetExporter>,
+    parquet: ParquetExporter,
+    filter: reload::Handle<LevelFilter, Registry>,
 }
 
 fn processor(exporter: impl SpanExporter + 'static) -> BatchSpanProcessor {
@@ -30,16 +32,12 @@ fn processor(exporter: impl SpanExporter + 'static) -> BatchSpanProcessor {
 }
 
 impl Tracing {
-    pub fn start(dir: Option<PathBuf>, otlp: bool) -> Result<Option<Self>> {
-        if dir.is_none() && !otlp {
-            return Ok(None);
-        }
+    pub fn start(dir: PathBuf, otlp: bool, enabled: bool) -> Result<Self> {
         let resource = Resource::builder().with_service_name("aaldb").build();
-        let mut builder = SdkTracerProvider::builder().with_resource(resource);
-        let parquet = dir.map(ParquetExporter::new);
-        if let Some(exporter) = &parquet {
-            builder = builder.with_span_processor(processor(exporter.clone()));
-        }
+        let parquet = ParquetExporter::new(dir);
+        let mut builder = SdkTracerProvider::builder()
+            .with_resource(resource)
+            .with_span_processor(processor(parquet.clone()));
         if otlp {
             let exporter = opentelemetry_otlp::SpanExporter::builder()
                 .with_tonic()
@@ -47,11 +45,34 @@ impl Tracing {
             builder = builder.with_span_processor(processor(exporter));
         }
         let provider = builder.build();
-        let telemetry = tracing_opentelemetry::layer()
-            .with_tracer(provider.tracer("aaldb"))
-            .with_filter(LevelFilter::INFO);
-        tracing_subscriber::registry().with(telemetry).try_init()?;
-        Ok(Some(Self { provider, parquet }))
+        let telemetry = tracing_opentelemetry::layer().with_tracer(provider.tracer("aaldb"));
+        let (level, filter) = reload::Layer::new(if enabled {
+            LevelFilter::INFO
+        } else {
+            LevelFilter::OFF
+        });
+        tracing_subscriber::registry()
+            .with(level)
+            .with(telemetry)
+            .try_init()?;
+        Ok(Self {
+            provider,
+            parquet,
+            filter,
+        })
+    }
+
+    /// Switch span creation for all exporters without replacing the SQL session.
+    pub fn toggle(&self) -> Result<bool> {
+        let enabled = self
+            .filter
+            .with_current(|level| *level == LevelFilter::OFF)?;
+        self.filter.reload(if enabled {
+            LevelFilter::INFO
+        } else {
+            LevelFilter::OFF
+        })?;
+        Ok(enabled)
     }
 
     pub async fn flush(&self) -> Result<()> {
@@ -59,9 +80,7 @@ impl Tracing {
         let parquet = self.parquet.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let drained = provider.force_flush();
-            if let Some(exporter) = parquet {
-                exporter.publish();
-            }
+            parquet.publish();
             Ok(drained?)
         })
         .await?

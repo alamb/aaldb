@@ -57,7 +57,7 @@ fn file_and_piped_sql_share_a_session() {
         assert!(output.contains("n\n1\n"), "{output}");
         assert!(output.contains("column_name"), "{output}");
     }
-    assert!(!dir.path().join("traces").exists());
+    assert!(dir.path().join("traces").is_dir());
     assert!(!dir.path().join(".history").exists());
 }
 
@@ -86,7 +86,6 @@ fn query_trace_directory_after_flush_and_shutdown() {
     let output = success(
         cli(dir.path())
             .args([
-                "--trace",
                 "-c",
                 "select sum(x) from 'data.csv'",
                 "-c",
@@ -125,6 +124,61 @@ fn query_trace_directory_after_flush_and_shutdown() {
             .unwrap(),
     );
     assert!(result.contains("traces\n2\n"), "{result}");
+}
+
+#[test]
+fn toggle_tracing_around_a_warm_parquet_scan() {
+    let dir = tempdir().unwrap();
+    let script = r"SELECT 1 AS before_pause;
+\tracing
+COPY (SELECT * FROM (VALUES (40), (2)) AS t(x)) TO 'sample.parquet' STORED AS PARQUET;
+CREATE EXTERNAL TABLE sample STORED AS PARQUET LOCATION 'sample.parquet';
+SELECT x FROM sample;
+\pset format csv
+\tracing
+SELECT count(*) AS cached FROM metadata_cache();
+SELECT sum(x) AS resumed FROM sample;
+\tracing
+\flush
+SELECT count(DISTINCT trace_id) AS traces,
+       count(*) FILTER (WHERE name = 'query') AS roots,
+       count(*) FILTER (WHERE attributes:sql::VARCHAR = 'SELECT 1 AS before_pause;') AS before,
+       count(*) FILTER (WHERE name = 'file.get_ranges') > 0 AS file_reads
+FROM 'traces/';";
+    fs::write(dir.path().join("toggle.sql"), script).unwrap();
+    let output = success(cli(dir.path()).args(["-f", "toggle.sql"]).output().unwrap());
+    assert_eq!(output.matches("Tracing is off.").count(), 2, "{output}");
+    assert_eq!(output.matches("Tracing is on.").count(), 1, "{output}");
+    assert!(output.contains("cached\n1\n"), "{output}");
+    assert!(output.contains("resumed\n42\n"), "{output}");
+    assert!(
+        output.contains("traces,roots,before,file_reads\n3,3,1,true\n"),
+        "{output}"
+    );
+}
+
+#[test]
+fn initially_disabled_session_can_start_tracing() {
+    let dir = tempdir().unwrap();
+    let run = |args: &[&str]| {
+        success(
+            cli(dir.path())
+                .arg("--trace=false")
+                .args(args)
+                .output()
+                .unwrap(),
+        )
+    };
+    run(&["-c", "SELECT 1"]);
+    assert!(!dir.path().join("traces").exists());
+    run(&["-c", "SELECT 2", "-c", r"\tracing", "-c", "SELECT 3"]);
+    let output = run(&[
+        "-c",
+        r"\pset format csv",
+        "-c",
+        "SELECT attributes:sql::VARCHAR AS sql FROM 'traces/' WHERE name = 'query'",
+    ]);
+    assert!(output.contains("sql\nSELECT 3\n1 row(s)"), "{output}");
 }
 
 #[test]

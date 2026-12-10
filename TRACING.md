@@ -1,6 +1,13 @@
 # Query tracing
 
-Run `aaldb --trace` to save spans in `./traces`.
+aaldb saves query spans in `./traces` by default, including the SQL text on
+each `query` span. This applies to interactive, piped, `-c`, and `-f` inputs.
+Use `aaldb --trace=false` to start with capture off.
+
+Enter `\tracing` on its own line to toggle capture for subsequent inputs.
+The command prints the new state. Tables and cached Parquet metadata stay
+available across toggles. Use `\flush` in either state to publish spans
+already collected.
 
 ## Query saved traces
 
@@ -67,10 +74,9 @@ once and disables file capture for the session. SQL execution continues.
 
 ## Live export and replay
 
-`--otlp` streams spans to an OTLP/gRPC collector. Use it with `--trace` to
-keep a local copy. Both live export and replay use
+`--otlp` also streams spans to an OTLP/gRPC collector when tracing is enabled. 
+Both live export and replay use
 `OTEL_EXPORTER_OTLP_ENDPOINT`, which defaults to `http://localhost:4317`.
-With neither flag, tracing is off.
 
 To load saved spans into a collector such as Jaeger:
 

@@ -21,12 +21,14 @@ history in `.history` in the current directory.
 aaldb -c "SELECT 1 AS answer"
 aaldb -f query.sql
 echo "SELECT 1;" | aaldb
-aaldb --trace -c "SELECT sum(x) FROM generate_series(1, 1000) AS t(x)"
-aaldb -c "SELECT name, duration_ns FROM 'traces/' ORDER BY start_time"
+aaldb -c "SELECT sum(x) FROM generate_series(1, 1000) AS t(x)"
+aaldb --trace=false -c "SELECT name, duration_ns FROM 'traces/' ORDER BY start_time"
 ```
 
 See [USAGE.md](USAGE.md) for command-line help and [TRACING.md](TRACING.md)
 for the trace schema, SQL examples, and collector replay.
+
+To explore S3 query performance with a public dataset, see [TextBench on S3](benchmarks/textbench/README.md).
 
 ## Features
 
@@ -37,12 +39,13 @@ Here are the features of this project and corresponding cookbook recipes used to
 * Support Parquet, CSV, JSON, and Avro files
 * Support for remote files on S3, GCS, and HTTP
 * Support for semi-structured (e.g. JSON) data via Variant columns
+* Inspect local Parquet files and session caches with the [DataFusion CLI table functions](https://datafusion.apache.org/versions/56.0.0/user-guide/cli/functions.html).
 
 recipes: [`base`], [`cli`], [`repl`], [`variant`]
 
 ### Tracing and Performance Analysis
 
-* `--trace`, records a performance trace of each SQL input and saves the spans as Apache Parquet files with Variant columns
+* By default, aaldb records a performance trace of each SQL input in Parquet files under `./traces`. Enter `\tracing` to pause or resume capture in the same session.
 * Saved traces can be queried with SQL, and replayed into a collector such as Jaeger for later analysis (`aaldb replay`)
 * With `--otlp`, sends spans live to a collector such as Jaeger
 

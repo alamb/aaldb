@@ -1,4 +1,4 @@
-    use std::fs::File;
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, IsTerminal};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,14 +20,10 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{context, trace::Tracing};
 
-pub async fn run(
-    commands: Vec<String>,
-    file: Option<PathBuf>,
-    tracing: Option<&Tracing>,
-) -> Result<()> {
+pub async fn run(commands: Vec<String>, file: Option<PathBuf>, tracing: &Tracing) -> Result<()> {
     let stores = Arc::new(InstrumentedObjectStoreRegistry::new());
     let mut shell = Shell {
-        ctx: context::session(tracing.is_some(), stores.clone())?,
+        ctx: context::session(stores.clone())?,
         // UPSTREAM(W4): the CLI formatter prints Variant storage. Extension-aware
         // result formatting would let users print Variant directly.
         print: PrintOptions {
@@ -59,7 +55,7 @@ pub async fn run(
 struct Shell<'a> {
     ctx: SessionContext,
     print: PrintOptions,
-    tracing: Option<&'a Tracing>,
+    tracing: &'a Tracing,
 }
 
 impl Shell<'_> {
@@ -143,11 +139,17 @@ impl Shell<'_> {
 
     /// Return true when the user asks to quit.
     async fn input(&mut self, line: &str) -> Result<bool> {
-        if line.trim() == r"\flush" {
-            if let Some(tracing) = self.tracing {
-                tracing.flush().await?;
+        match line.trim() {
+            r"\tracing" => {
+                let state = if self.tracing.toggle()? { "on" } else { "off" };
+                println!("Tracing is {state}.");
+                return Ok(false);
             }
-            return Ok(false);
+            r"\flush" => {
+                self.tracing.flush().await?;
+                return Ok(false);
+            }
+            _ => {}
         }
         // UPSTREAM(W2): the CLI executes all statements in one input internally.
         // A per-statement hook would give each statement its own root.
@@ -178,6 +180,7 @@ impl Shell<'_> {
                     command.execute(&self.ctx, &mut self.print).await?;
                     if matches!(command, Command::Help) {
                         println!(r"\flush  Publish pending trace files");
+                        println!(r"\tracing  Toggle query tracing on or off");
                     }
                 }
             }

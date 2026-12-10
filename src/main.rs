@@ -17,8 +17,9 @@ struct Cli {
     /// Run a SQL file and exit
     #[arg(short = 'f', value_name = "FILE")]
     file: Option<PathBuf>,
-    /// Save query spans as Parquet files
-    #[arg(long)]
+    /// Start with query tracing enabled (toggle with \tracing during the session)
+    #[arg(long, action = clap::ArgAction::Set, default_value_t = true,
+          num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     trace: bool,
     /// Directory for saved traces
     #[arg(long, default_value = "./traces", value_name = "DIR")]
@@ -56,11 +57,19 @@ async fn run(cli: Cli) -> Result<()> {
         return trace::replay::replay(&files).await;
     }
 
-    let tracing = trace::Tracing::start(cli.trace.then_some(cli.trace_dir), cli.otlp)?;
-    let result = repl::run(cli.commands, cli.file, tracing.as_ref()).await;
-    if let Some(tracing) = tracing {
-        result.and(tracing.shutdown())
-    } else {
-        result
+    let tracing = trace::Tracing::start(cli.trace_dir, cli.otlp, cli.trace)?;
+    let result = repl::run(cli.commands, cli.file, &tracing).await;
+    result.and(tracing.shutdown())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_trace_setting() {
+        assert!(Cli::parse_from(["aaldb"]).trace);
+        assert!(Cli::parse_from(["aaldb", "--trace"]).trace);
+        assert!(!Cli::parse_from(["aaldb", "--trace=false"]).trace);
     }
 }
