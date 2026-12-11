@@ -41,3 +41,19 @@ SELECT path, metadata_size_bytes, hits FROM metadata_cache() ORDER BY path;
 ```
 
 See [TRACING.md](../TRACING.md) for more information
+
+## Testing with a smaller dataset
+
+Creating a smaller dataset is useful for testing and debugging. You can use the following SQL to create a smaller dataset with 2 files:
+
+```sql
+CREATE EXTERNAL TABLE text_bench
+STORED AS PARQUET
+LOCATION 's3://public-pme/text_bench/part_000.parquet'
+OPTIONS (
+  'aws.region' 'eu-west-3',
+  'aws.skip_signature' 'true',
+  'aws.access_key_id' 'anonymous',
+  'aws.secret_access_key' 'anonymous'
+);
+```

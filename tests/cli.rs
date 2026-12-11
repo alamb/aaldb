@@ -62,6 +62,18 @@ fn file_and_piped_sql_share_a_session() {
 }
 
 #[test]
+fn unreadable_range_snapshot_fails_before_running_sql() {
+    let dir = tempdir().unwrap();
+    let cache = dir.path().join(".aaldb");
+    fs::create_dir(&cache).unwrap();
+    fs::write(cache.join("parquet-ranges.parquet"), b"invalid parquet").unwrap();
+    let result = cli(dir.path()).args(["-c", "SELECT 42"]).output().unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains(".aaldb/parquet-ranges.parquet"));
+}
+
+#[test]
 fn errors_in_batch_input_fail_and_stop() {
     let dir = tempdir().unwrap();
     let result = cli(dir.path())
@@ -208,4 +220,82 @@ fn report_a_failed_file_export_once_and_keep_running() {
         1
     );
     assert!(success(out).contains("still_running"));
+}
+
+#[test]
+fn parquet_annotations_are_children_of_the_actual_read() {
+    let dir = tempdir().unwrap();
+    success(
+        cli(dir.path())
+            .args([
+                "--trace=false",
+                "-c",
+                "COPY (SELECT * FROM (VALUES (2), (40)) t(x)) TO 'sample.parquet' STORED AS PARQUET",
+            ])
+            .output()
+            .unwrap(),
+    );
+    success(
+        cli(dir.path())
+            .args(["-c", "SELECT sum(x) FROM 'sample.parquet'"])
+            .output()
+            .unwrap(),
+    );
+    let sql = "SELECT
+          count(*) FILTER (WHERE parent.name = 'file.get_ranges' AND
+            child.attributes:parquet_info::VARCHAR = 'footer fetch') > 0 AS cold,
+          count(*) FILTER (WHERE parent.name = 'file.get_ranges' AND
+            child.attributes:parquet_info::VARCHAR LIKE '%DataPages for column x, Row Group 0%') > 0 AS warm
+        FROM 'traces/' child JOIN 'traces/' parent
+          ON parent.trace_id = child.trace_id AND parent.span_id = child.parent_span_id
+        WHERE child.name = 'parquet.request' AND parent.name IN ('file.get_opts', 'file.get_ranges')";
+    let output = success(
+        cli(dir.path())
+            .args(["--trace=false", "-c", r"\pset format csv", "-c", sql])
+            .output()
+            .unwrap(),
+    );
+    assert!(output.contains("cold,warm\ntrue,true\n"), "{output}");
+}
+
+#[test]
+fn metadata_requests_use_persisted_ranges_on_the_first_read_after_restart() {
+    let dir = tempdir().unwrap();
+    success(cli(dir.path()).args(["--trace=false", "-c",
+        "COPY (SELECT i AS x FROM generate_series(1,10000) t(i)) TO 'sample.parquet' STORED AS PARQUET"
+    ]).output().unwrap());
+    for phase in ["cold", "warm"] {
+        success(
+            cli(dir.path())
+                .args([
+                    "--trace-dir",
+                    phase,
+                    "-c",
+                    "SET datafusion.execution.parquet.metadata_size_hint=8",
+                    "-c",
+                    "SET datafusion.runtime.metadata_cache_limit='0K'",
+                    "-c",
+                    "CREATE EXTERNAL TABLE t STORED AS PARQUET LOCATION 'sample.parquet'",
+                ])
+                .output()
+                .unwrap(),
+        );
+    }
+    // Each registration reads trailer, serialized metadata and page indexes twice.
+    let labels = |phase| {
+        success(cli(dir.path()).args(["--trace=false", "-c", r"\pset format csv", "-c",
+        &format!("SELECT attributes:parquet_info::VARCHAR AS info FROM '{phase}/'
+                  WHERE name='parquet.request' AND attributes:operation::VARCHAR='get_ranges' ORDER BY start_time")
+    ]).output().unwrap())
+    };
+    let cold = labels("cold");
+    let warm = labels("warm");
+    let indexes = "ColumnIndex for column x, Row Group 0; OffsetIndex for column x, Row Group 0";
+    assert!(
+        cold.contains("footer fetch\nMetadata Footer\nNO INFO AVAILABLE"),
+        "{cold}"
+    );
+    assert_eq!(cold.matches(indexes).count(), 1, "{cold}");
+    assert_eq!(warm.matches(indexes).count(), 2, "{warm}");
+    assert!(!warm.contains("NO INFO AVAILABLE"), "{warm}");
 }

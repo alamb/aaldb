@@ -5,6 +5,9 @@ edition = "2024"
 license = "Apache-2.0"
 description = "Query local and remote files with DataFusion and trace SQL execution"
 
+[workspace]
+members = ["parquet_tracing_object_store"]
+
 [dependencies]
 anyhow = "1"
 chrono = "0.4"
@@ -19,6 +22,7 @@ opentelemetry = "=0.31.0"
 opentelemetry-otlp = { version = "=0.31.1", features = ["grpc-tonic"] }
 opentelemetry_sdk = { version = "=0.31.0", features = ["rt-tokio"] }
 parquet = { version = "=60.2.0", features = ["variant_experimental"] }
+parquet_tracing_object_store = { path = "parquet_tracing_object_store" }
 parquet-variant = "=60.2.0"
 parquet-variant-compute = "=60.2.0"
 rustyline = "=19.0.0"

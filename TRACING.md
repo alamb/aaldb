@@ -32,6 +32,47 @@ emits row counts as strings. The first cast extracts the string, and the
 second converts it to a number. Use `to_json(attributes)` to display the
 whole object. See [WORKAROUNDS.md](WORKAROUNDS.md).
 
+## Parquet object-store requests
+
+The `parquet_info` span attribute describes the parts of a file that a request reads.
+Join the span to its parent to see the requested byte ranges.
+
+```sql
+SELECT parent.name, parent.attributes:['object_store.ranges']::VARCHAR AS ranges,
+       child.attributes:parquet_info::VARCHAR AS parquet_info
+FROM 'traces/' child JOIN 'traces/' parent
+  ON child.trace_id = parent.trace_id AND child.parent_span_id = parent.span_id
+WHERE child.name = 'parquet.request' AND parent.name LIKE '%.get_ranges'
+ORDER BY child.start_time;
+```
+
+### Parquet range cache
+
+Information about the file layouts are loaded from an internal cache stored in
+`./.aaldb/parquet-ranges.parquet` The cache is populated when the file's
+metadata is completely parsed the first time, so for the first reads of the
+file, page-index fetch spans may report `NO INFO AVAILABLE`. Subsequent requests
+use the saved ranges.
+
+A missing snapshot starts an empty cache. If an existing snapshot cannot be read,
+aaldb reports the error and exits before executing SQL.
+
+The cache holds up to 1,000 object paths and evicts least recently used layouts.
+To inspect a saved layout, run:
+
+```sql
+SELECT store, path, kind, "start", "end", row_group, "column"
+FROM '.aaldb/parquet-ranges.parquet'
+ORDER BY "start";
+```
+
+Keys include the store root and full object path. HEAD, LIST and GET responses
+supply the size, modification time, ETag and version used to detect replacements.
+A range read alone carries no object version, so it can temporarily use an old
+layout after an external overwrite. DataFusion's metadata insertion hook supplies
+a store-relative path. If multiple observed stores match an insertion, the tracer
+skips that layout update.
+
 ## File format
 
 Each Parquet row represents one completed OpenTelemetry span.
@@ -78,14 +119,18 @@ once and disables file capture for the session. SQL execution continues.
 Both live export and replay use
 `OTEL_EXPORTER_OTLP_ENDPOINT`, which defaults to `http://localhost:4317`.
 
-To load saved spans into a collector such as Jaeger:
+Run the following command to replay all saved spans from the current directory's
+`./traces` folder into a collector such as Jaeger.
 
 ```sh
-aaldb replay traces/*.parquet
+aaldb replay
 ```
 
-Replay reads every supplied file in an untraced session and sends its spans
+You can also pass one or more files or directories as arguments.
+Replay reads them in an untraced session and sends their spans
 with their saved resource, IDs, parent links, events, attributes and times.
+After a successful replay, aaldb prints the number of distinct trace IDs across
+all inputs to stdout.
 Look up a trace by ID or select a search window that includes its original
 start time in Jaeger. To send a subset, first write the desired rows to a
 separate file.

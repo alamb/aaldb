@@ -20,10 +20,15 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{context, trace::Tracing};
 
-pub async fn run(commands: Vec<String>, file: Option<PathBuf>, tracing: &Tracing) -> Result<()> {
+pub async fn run(
+    commands: Vec<String>,
+    file: Option<PathBuf>,
+    tracing: &Tracing,
+    ranges: Arc<parquet_tracing_object_store::RangeCache>,
+) -> Result<()> {
     let stores = Arc::new(InstrumentedObjectStoreRegistry::new());
     let mut shell = Shell {
-        ctx: context::session(stores.clone())?,
+        ctx: context::session(stores.clone(), ranges)?,
         // UPSTREAM(W4): the CLI formatter prints Variant storage. Extension-aware
         // result formatting would let users print Variant directly.
         print: PrintOptions {
@@ -52,6 +57,7 @@ pub async fn run(commands: Vec<String>, file: Option<PathBuf>, tracing: &Tracing
     }
 }
 
+/// The SQL session, output settings, and tracing controls shared by shell commands.
 struct Shell<'a> {
     ctx: SessionContext,
     print: PrintOptions,

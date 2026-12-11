@@ -17,6 +17,7 @@ use super::encode;
 const FILE_ROWS: usize = 100_000;
 const FILE_AGE: Duration = Duration::from_secs(60);
 
+/// An OpenTelemetry span exporter that writes batches to local Parquet files.
 #[derive(Clone, Debug)]
 pub(super) struct ParquetExporter {
     files: Arc<Mutex<Files>>,
@@ -98,6 +99,7 @@ impl SpanExporter for ParquetExporter {
     }
 }
 
+/// The current file and rotation state for one exporter.
 #[derive(Debug)]
 struct Files {
     dir: PathBuf,
@@ -107,6 +109,7 @@ struct Files {
     disabled: bool,
 }
 
+/// A trace file being written and the age and row count used to rotate it.
 #[derive(Debug)]
 struct OpenFile {
     writer: ArrowWriter<NamedTempFile>,

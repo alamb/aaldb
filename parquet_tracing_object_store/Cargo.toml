@@ -1,0 +1,26 @@
+[package]
+name = "parquet_tracing_object_store"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Annotate object-store requests with cached Parquet file layout information"
+
+[dependencies]
+arrow-array = "=60.2.0"
+tempfile = "3"
+async-trait = "0.1"
+bytes = "1"
+chrono = "0.4"
+datafusion-common = "=56.0.0"
+datafusion-datasource-parquet = "=56.0.0"
+datafusion-execution = "=56.0.0"
+futures = "0.3"
+object_store = { version = "=0.14.2", default-features = false }
+parquet = { version = "=60.2.0", default-features = false, features = ["arrow"] }
+tracing = "0.1"
+tracing-futures = { version = "0.2", features = ["futures-03"] }
+
+[dev-dependencies]
+instrumented-object-store = "=56.0.0"
+tokio = { version = "1", features = ["macros", "rt"] }
+tracing-subscriber = "0.3"

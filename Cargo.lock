@@ -21,6 +21,7 @@ dependencies = [
  "parquet",
  "parquet-variant",
  "parquet-variant-compute",
+ "parquet_tracing_object_store",
  "rustyline",
  "tempfile",
  "tokio",
@@ -3627,6 +3628,28 @@ dependencies = [
  "ryu",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "parquet_tracing_object_store"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "async-trait",
+ "bytes",
+ "chrono",
+ "datafusion-common",
+ "datafusion-datasource-parquet",
+ "datafusion-execution",
+ "futures",
+ "instrumented-object-store",
+ "object_store",
+ "parquet",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-futures",
+ "tracing-subscriber",
 ]
 
 [[package]]

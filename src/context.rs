@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use datafusion::error::Result;
 use datafusion::execution::SessionStateBuilder;
+use datafusion::execution::cache::cache_manager::CacheManager;
 use datafusion::execution::object_store::ObjectStoreRegistry;
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
 use datafusion::object_store::ObjectStore;
@@ -17,16 +18,23 @@ use datafusion_tracing::{
     instrument_with_info_spans,
 };
 use instrumented_object_store::instrument_object_store;
+use parquet_tracing_object_store::{ParquetTracingStore, RangeCache};
 use url::Url;
 
-pub fn session(stores: Arc<InstrumentedObjectStoreRegistry>) -> Result<SessionContext> {
-    let runtime = RuntimeEnvBuilder::new()
-        .with_object_store_registry(Arc::new(TracedStores(stores)))
-        .build_arc()?;
+pub fn session(
+    stores: Arc<InstrumentedObjectStoreRegistry>,
+    ranges: Arc<RangeCache>,
+) -> Result<SessionContext> {
+    let mut builder = RuntimeEnvBuilder::new();
+    let inner = CacheManager::try_new(&builder.cache_manager)?.get_file_metadata_cache();
+    builder.cache_manager.file_metadata_cache = Some(ranges.observe_puts(inner));
+    let mut runtime = builder.build()?;
+    let traced_stores = TracedStores { stores, ranges };
+    runtime.object_store_registry = Arc::new(traced_stores);
     let config = SessionConfig::new().with_information_schema(true);
     let builder = SessionStateBuilder::new()
         .with_config(config)
-        .with_runtime_env(runtime)
+        .with_runtime_env(Arc::new(runtime))
         .with_default_features();
 
     // Instrument the final physical plan, after the default optimizer rules.
@@ -71,7 +79,10 @@ pub fn session(stores: Arc<InstrumentedObjectStoreRegistry>) -> Result<SessionCo
 
 /// Wrap at lookup so stores registered later by the dynamic catalog are traced too.
 #[derive(Debug)]
-struct TracedStores(Arc<InstrumentedObjectStoreRegistry>);
+struct TracedStores {
+    stores: Arc<InstrumentedObjectStoreRegistry>,
+    ranges: Arc<RangeCache>,
+}
 
 impl ObjectStoreRegistry for TracedStores {
     fn register_store(
@@ -79,18 +90,27 @@ impl ObjectStoreRegistry for TracedStores {
         url: &Url,
         store: Arc<dyn ObjectStore>,
     ) -> Option<Arc<dyn ObjectStore>> {
-        self.0.register_store(url, store)
+        self.stores.register_store(url, store)
     }
 
     fn deregister_store(&self, url: &Url) -> Result<Arc<dyn ObjectStore>> {
-        self.0.deregister_store(url)
+        self.stores.deregister_store(url)
     }
 
     fn get_store(&self, url: &Url) -> Result<Arc<dyn ObjectStore>> {
-        Ok(instrument_object_store(
-            self.0.get_store(url)?,
+        // UPSTREAM(W10): A request-span annotation hook could put parquet_info
+        // directly on the outer span. For now emit a child while it is active.
+        let root = format!(
+            "{}://{}",
             url.scheme(),
-        ))
+            &url[url::Position::BeforeHost..url::Position::AfterPort]
+        );
+        let store = ParquetTracingStore::with_range_cache(
+            self.stores.get_store(url)?,
+            Arc::clone(&self.ranges),
+            root,
+        );
+        Ok(instrument_object_store(Arc::new(store), url.scheme()))
     }
 }
 
@@ -103,7 +123,10 @@ mod tests {
         use datafusion::dataframe::DataFrameWriteOptions;
 
         let dir = tempfile::tempdir()?;
-        let ctx = session(Arc::default())?;
+        let ctx = session(
+            Arc::default(),
+            Arc::new(RangeCache::new(crate::RANGE_CACHE_CAPACITY)),
+        )?;
         let path = dir.path().join("sample.parquet");
         ctx.sql("SELECT 42 AS value")
             .await?

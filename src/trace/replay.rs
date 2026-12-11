@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -23,6 +24,7 @@ pub async fn replay(files: &[String]) -> Result<()> {
     let mut exporter = opentelemetry_otlp::SpanExporter::builder()
         .with_tonic()
         .build()?;
+    let mut trace_ids = HashSet::new();
     for file in files {
         let df = ctx
             .read_parquet(file.as_str(), ParquetReadOptions::default())
@@ -30,15 +32,23 @@ pub async fn replay(files: &[String]) -> Result<()> {
             .with_context(|| format!("reading {file}"))?;
         let mut stream = df.execute_stream().await?;
         while let Some(batch) = stream.try_next().await? {
-            send(&mut exporter, &batch)
+            send(&mut exporter, &batch, &mut trace_ids)
                 .await
                 .with_context(|| format!("replaying {file}"))?;
         }
     }
-    Ok(exporter.shutdown()?)
+    exporter.shutdown()?;
+    let count = trace_ids.len();
+    let noun = if count == 1 { "trace" } else { "traces" };
+    println!("Loaded {count} {noun}.");
+    Ok(())
 }
 
-async fn send(exporter: &mut impl SpanExporter, batch: &RecordBatch) -> Result<()> {
+async fn send(
+    exporter: &mut impl SpanExporter,
+    batch: &RecordBatch,
+    trace_ids: &mut HashSet<TraceId>,
+) -> Result<()> {
     let rows = Rows::new(batch)?;
     let mut current = None;
     let mut spans = Vec::new();
@@ -53,6 +63,7 @@ async fn send(exporter: &mut impl SpanExporter, batch: &RecordBatch) -> Result<(
             exporter.set_resource(&resource);
             current = Some(resource);
         }
+        trace_ids.insert(span.span_context.trace_id());
         spans.push(span);
     }
     if !spans.is_empty() {
@@ -61,6 +72,7 @@ async fn send(exporter: &mut impl SpanExporter, batch: &RecordBatch) -> Result<(
     Ok(())
 }
 
+/// The metadata and value buffers of an unshredded Variant trace column.
 // UPSTREAM(W7): VariantArray::try_value uses the panicking Variant::new
 // for unshredded storage. Use the fallible decoder until try_value validates it.
 struct VariantColumn {
@@ -93,6 +105,7 @@ impl VariantColumn {
     }
 }
 
+/// The typed columns of a batch of saved spans being replayed.
 struct Rows {
     trace_id: StringArray,
     span_id: StringArray,
@@ -410,6 +423,33 @@ mod tests {
         let (actual_resource, actual_span) = Rows::new(&batch)?.span(0)?;
         assert_eq!(actual_resource, resource);
         assert_eq!(actual_span, span);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn replay_counts_each_trace_once_across_batches() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut exporter = crate::trace::exporter::ParquetExporter::new(dir.path().to_owned());
+        let (resource, first) = sample();
+        let mut same_trace = first.clone();
+        same_trace.span_context =
+            span_context("000000000000000000000000000000ab", "00000000000000ce")?;
+        let mut second = first.clone();
+        second.span_context = span_context("000000000000000000000000000000ff", "00000000000000cf")?;
+        let mut ids = HashSet::new();
+        send(
+            &mut exporter,
+            &encode::batch(&[first], &resource)?,
+            &mut ids,
+        )
+        .await?;
+        send(
+            &mut exporter,
+            &encode::batch(&[same_trace, second], &resource)?,
+            &mut ids,
+        )
+        .await?;
+        assert_eq!(ids.len(), 2);
         Ok(())
     }
 

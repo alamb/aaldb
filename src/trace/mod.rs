@@ -16,6 +16,7 @@ use tracing_subscriber::{Registry, reload};
 
 use self::exporter::ParquetExporter;
 
+/// The exporters and filter that control span capture for one aaldb session.
 pub struct Tracing {
     provider: SdkTracerProvider,
     parquet: ParquetExporter,

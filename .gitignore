@@ -26,3 +26,4 @@ rustc-ice-*.txt
 # Local aaldb session files
 /.history
 /traces/
+/.aaldb/
