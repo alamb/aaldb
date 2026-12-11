@@ -1,18 +1,18 @@
 # aaldb: Andrew Lamb's Personal Database
 
-[alamb]'s personal project / showcase for building a personal analytic system
+[alamb]'s personal project / testbed  for building a personal analytic system
 using [Apache DataFusion] and its ecosystem via [datafusion-cookbook].
 
 DataFusion is part of the [composable data systems] trend of building a custom
 analytic system by combining open source components, which has been turbocharged 
 with the advent of coding agents.
 
-This crate also serves as a playground for DataFusion and related crates and a
-way to test the recipes and refine requirements upstream.
+This crate also let's me test out and observe how DataFusion and related crates
+behave, and provides a way to test the recipes and refine requirements upstream.
 
 ## Getting started
 
-Install the CLI from this checkout with `cargo install --path . --locked`.
+Install the CLI with `cargo install --path . --locked`.
 Run `aaldb` to start the prompt. End SQL input with a semicolon, use `\?`
 for prompt commands, and use `\q` to quit. The interactive prompt saves
 history in `.history` in the current directory.
@@ -28,7 +28,7 @@ aaldb --trace=false -c "SELECT name, duration_ns FROM 'traces/' ORDER BY start_t
 See [USAGE.md](USAGE.md) for command-line help and [TRACING.md](TRACING.md)
 for the trace schema, SQL examples, and collector replay.
 
-To explore S3 query performance with a public dataset, see [TextBench on S3](benchmarks/textbench/README.md).
+To explore S3 query performance with a public dataset, see [TextBench on S3](benchmarks/textbench.md).
 
 ## Features
 
