@@ -245,7 +245,7 @@ fn parquet_annotations_are_children_of_the_actual_read() {
           count(*) FILTER (WHERE parent.name = 'file.get_ranges' AND
             child.attributes:parquet_info::VARCHAR = 'footer fetch') > 0 AS cold,
           count(*) FILTER (WHERE parent.name = 'file.get_ranges' AND
-            child.attributes:parquet_info::VARCHAR LIKE '%DataPages for column x, Row Group 0%') > 0 AS warm
+            child.attributes:parquet_info::VARCHAR LIKE '%DataPages for 1 column: x, 1 Row Group: 0%') > 0 AS warm
         FROM 'traces/' child JOIN 'traces/' parent
           ON parent.trace_id = child.trace_id AND parent.span_id = child.parent_span_id
         WHERE child.name = 'parquet.request' AND parent.name IN ('file.get_opts', 'file.get_ranges')";
@@ -261,8 +261,13 @@ fn parquet_annotations_are_children_of_the_actual_read() {
 #[test]
 fn metadata_requests_use_persisted_ranges_on_the_first_read_after_restart() {
     let dir = tempdir().unwrap();
+    let columns = (0..11)
+        .map(|n| format!("i AS c{n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     success(cli(dir.path()).args(["--trace=false", "-c",
-        "COPY (SELECT i AS x FROM generate_series(1,10000) t(i)) TO 'sample.parquet' STORED AS PARQUET"
+        "SET datafusion.execution.parquet.max_row_group_size=1", "-c",
+        &format!("COPY (SELECT {columns} FROM generate_series(1,11) t(i)) TO 'sample.parquet' STORED AS PARQUET")
     ]).output().unwrap());
     for phase in ["cold", "warm"] {
         success(
@@ -290,12 +295,13 @@ fn metadata_requests_use_persisted_ranges_on_the_first_read_after_restart() {
     };
     let cold = labels("cold");
     let warm = labels("warm");
-    let indexes = "ColumnIndex for column x, Row Group 0; OffsetIndex for column x, Row Group 0";
+    let coverage = "for 11 columns: c0, c1, c2, c3, c4, ..., c6, c7, c8, c9, c10, 11 Row Groups: 0, 1, 2, 3, 4, ..., 6, 7, 8, 9, 10";
+    let indexes = format!("3.75KB ColumnIndex {coverage}; 1.33KB OffsetIndex {coverage}");
     assert!(
         cold.contains("footer fetch\nMetadata Footer\nNO INFO AVAILABLE"),
         "{cold}"
     );
-    assert_eq!(cold.matches(indexes).count(), 1, "{cold}");
-    assert_eq!(warm.matches(indexes).count(), 2, "{warm}");
+    assert_eq!(cold.matches(&indexes).count(), 1, "{cold}");
+    assert_eq!(warm.matches(&indexes).count(), 2, "{warm}");
     assert!(!warm.contains("NO INFO AVAILABLE"), "{warm}");
 }

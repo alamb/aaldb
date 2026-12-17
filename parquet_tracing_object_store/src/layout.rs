@@ -1,5 +1,7 @@
 //! API for mapping byte ranges to regions of a Parquet file
 
+use std::collections::HashMap;
+use std::fmt::{self, Display, Write};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -97,6 +99,94 @@ pub(crate) struct Layout {
     pub regions: Option<Arc<[Region]>>,
 }
 
+/// A comma-separated list showing at most the first and last five items.
+struct TraceList<'a, T>(&'a [T]);
+
+impl<T: Display> Display for TraceList<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const EDGE: usize = 5;
+        let items = self.0;
+        let abbreviated = items.len() > 2 * EDGE;
+        let head = if abbreviated { &items[..EDGE] } else { items };
+        for (i, item) in head.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{item}")?;
+        }
+        if abbreviated {
+            f.write_str(", ...")?;
+            for item in &items[items.len() - EDGE..] {
+                write!(f, ", {item}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A decimal byte size with up to two fractional digits.
+struct ByteSize(u64);
+
+impl Display for ByteSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bytes = self.0;
+        let (scale, unit) = match bytes {
+            0..1_000 => return write!(f, "{bytes}B"),
+            1_000..1_000_000 => (1_000, "KB"),
+            1_000_000..1_000_000_000 => (1_000_000, "MB"),
+            _ => (1_000_000_000, "GB"),
+        };
+        let hundredths = (bytes / scale) * 100 + ((bytes % scale) * 100 + scale / 2) / scale;
+        let whole = hundredths / 100;
+        let fraction = hundredths % 100;
+        match fraction {
+            0 => write!(f, "{whole}{unit}"),
+            n if n.is_multiple_of(10) => write!(f, "{whole}.{}{unit}", n / 10),
+            n => write!(f, "{whole}.{n:02}{unit}"),
+        }
+    }
+}
+
+/// Coverage of a region kind for row groups with identical column selections.
+#[derive(Default)]
+struct Coverage {
+    groups: Vec<usize>,
+    bytes: u64,
+}
+
+/// One trace label for a Parquet region kind and its covered columns and row groups.
+struct RegionLabel<'a> {
+    kind: usize,
+    columns: Vec<&'a str>,
+    coverage: Coverage,
+}
+
+impl Display for RegionLabel<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let groups = &self.coverage.groups;
+        let column = if self.columns.len() == 1 {
+            "column"
+        } else {
+            "columns"
+        };
+        let row_group = if groups.len() == 1 {
+            "Row Group"
+        } else {
+            "Row Groups"
+        };
+        write!(
+            f,
+            "{} {} for {} {column}: {}, {} {row_group}: {}",
+            ByteSize(self.coverage.bytes),
+            KINDS[self.kind],
+            self.columns.len(),
+            TraceList(&self.columns),
+            groups.len(),
+            TraceList(groups)
+        )
+    }
+}
+
 impl Layout {
     pub fn set_regions(&mut self, metadata: &ParquetMetaData) {
         let mut regions = Vec::new();
@@ -136,43 +226,64 @@ impl Layout {
             return Some("footer fetch".to_owned());
         }
         let reads = requested_ranges(ranges, self.size);
-        let overlaps = |region: &Range<u64>| {
+        let bytes_read = |region: &Range<u64>| -> u64 {
             let i = reads.partition_point(|read| read.end <= region.start);
-            !region.is_empty() && reads.get(i).is_some_and(|read| read.start < region.end)
+            reads[i..]
+                .iter()
+                .take_while(|read| read.start < region.end)
+                .map(|read| {
+                    read.end
+                        .min(region.end)
+                        .saturating_sub(read.start.max(region.start))
+                })
+                .sum()
         };
-        let mut labels = Vec::new();
+        let mut description = String::new();
         if let Some(trailer) = self.size.checked_sub(FOOTER_SIZE as u64)
-            && overlaps(&(self.metadata_start.unwrap_or(trailer)..self.size))
+            && bytes_read(&(self.metadata_start.unwrap_or(trailer)..self.size)) > 0
         {
-            labels.push("Metadata Footer".to_owned());
+            description.push_str("Metadata Footer");
         }
+        let mut groups_by_columns = HashMap::new();
         for group in self
             .regions
             .as_deref()
             .unwrap_or_default()
             .chunk_by(|a, b| a.group == b.group && a.kind == b.kind)
         {
-            let names: Vec<_> = group
-                .iter()
-                .filter(|r| overlaps(&r.range))
-                .map(|r| r.column.as_ref())
-                .collect();
-            if names.is_empty() {
-                continue;
+            let mut names = Vec::new();
+            let mut bytes = 0;
+            for region in group {
+                let count = bytes_read(&region.range);
+                if count > 0 {
+                    names.push(region.column.as_ref());
+                    bytes += count;
+                }
             }
-            let kind = KINDS[group[0].kind];
-            let column = match (kind, names.len()) {
-                ("BloomFilter", 1) => "Column",
-                ("BloomFilter", _) => "Columns",
-                (_, 1) => "for column",
-                _ => "for columns",
-            };
-            labels.push(format!(
-                "{kind} {column} {}, Row Group {}",
-                names.join(", "),
-                group[0].group
-            ));
+            if !names.is_empty() {
+                let coverage = groups_by_columns
+                    .entry((group[0].kind, names))
+                    .or_insert_with(Coverage::default);
+                coverage.groups.push(group[0].group);
+                coverage.bytes += bytes;
+            }
         }
-        (!labels.is_empty()).then(|| labels.join("; "))
+        // Keep labels in the order the reader encounters them in the layout.
+        let mut labels: Vec<_> = groups_by_columns
+            .into_iter()
+            .map(|((kind, columns), coverage)| RegionLabel {
+                kind,
+                columns,
+                coverage,
+            })
+            .collect();
+        labels.sort_unstable_by_key(|label| (label.coverage.groups[0], label.kind));
+        for label in labels {
+            if !description.is_empty() {
+                description.push_str("; ");
+            }
+            write!(description, "{label}").expect("writing to a String cannot fail");
+        }
+        (!description.is_empty()).then_some(description)
     }
 }

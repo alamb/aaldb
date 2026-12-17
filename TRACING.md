@@ -35,6 +35,13 @@ whole object. See [WORKAROUNDS.md](WORKAROUNDS.md).
 ## Parquet object-store requests
 
 The `parquet_info` span attribute describes the parts of a file that a request reads.
+For each region kind, row groups that read the same columns share one label.
+Each label starts with the requested bytes that overlap those regions, counting
+bytes in overlapping request ranges once. Sizes use B, KB, MB, or GB in decimal
+units. For example, `1.25KB ColumnIndex for 2 columns: x, y, 3 Row Groups: 0, 4, 5`.
+Column and row-group counts precede their lists. Column names appear in schema
+order and row group IDs in ascending order. Lists of up to ten entries appear
+in full. Longer lists show the first five and last five separated by `...`.
 Join the span to its parent to see the requested byte ranges.
 
 ```sql

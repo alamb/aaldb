@@ -71,7 +71,7 @@ fn partial_disjoint_and_coalesced_reads() {
     let s4_page = byte_at(s4.data_page_offset());
     assert_eq!(
         describe(&[s4_page, s2_page.clone(), s2_page]).as_deref(),
-        Some("DataPages for columns S2, S4, Row Group 0")
+        Some("2B DataPages for 2 columns: S2, S4, 1 Row Group: 0")
     );
     assert_eq!(
         describe(std::slice::from_ref(
@@ -79,36 +79,106 @@ fn partial_disjoint_and_coalesced_reads() {
         ))
         .as_deref(),
         Some(concat!(
-            "BloomFilter Columns S1, S2, S3, S4, Row Group 0; ",
-            "DataPages for column S4, Row Group 0; DictionaryPage for column S1, Row Group 1; ",
-            "DataPages for column S1, Row Group 1"
+            "188B BloomFilter for 4 columns: S1, S2, S3, S4, 1 Row Group: 0; ",
+            "21B DataPages for 1 column: S4, 1 Row Group: 0; ",
+            "26B DictionaryPage for 1 column: S1, 1 Row Group: 1; ",
+            "1B DataPages for 1 column: S1, 1 Row Group: 1"
         ))
     );
     for (range, expected) in [
         (
             byte_at(s1_next.bloom_filter_offset().unwrap()),
-            "BloomFilter Column S1, Row Group 1",
+            "BloomFilter for 1 column: S1, 1 Row Group: 1",
         ),
         (
             s1.column_index_range().unwrap(),
-            "ColumnIndex for column S1, Row Group 0",
+            "ColumnIndex for 1 column: S1, 1 Row Group: 0",
         ),
         (
             s1.offset_index_range().unwrap(),
-            "OffsetIndex for column S1, Row Group 0",
+            "OffsetIndex for 1 column: S1, 1 Row Group: 0",
         ),
         (
             s1.dictionary_page_offset().unwrap() as u64..s1.data_page_offset() as u64,
-            "DictionaryPage for column S1, Row Group 0",
+            "DictionaryPage for 1 column: S1, 1 Row Group: 0",
         ),
     ] {
         assert_eq!(
-            describe(std::slice::from_ref(&range)).as_deref(),
-            Some(expected)
+            describe(std::slice::from_ref(&range)).unwrap(),
+            format!("{}B {expected}", range.end - range.start)
         );
     }
     assert!(describe(&[]).is_none());
     assert!(describe(std::slice::from_ref(&(0..4))).is_none());
+}
+
+#[test]
+fn groups_by_full_column_list_before_abbreviating() {
+    let mut regions = Vec::new();
+    let mut reads = Vec::new();
+    for group in 0..11 {
+        for column in 0..12 {
+            let offset = regions.len() as u64;
+            let range = offset..offset + 1;
+            // Both 11-column selections display the same first and last five.
+            let skipped = if group == 1 { 5 } else { 6 };
+            if column != skipped {
+                reads.push(range.clone());
+            }
+            regions.push(layout::Region {
+                range,
+                group,
+                kind: 1,
+                column: format!("c{column}").into(),
+            });
+        }
+    }
+    let layout = Layout {
+        size: regions.len() as u64 + 8,
+        regions: Some(regions.into()),
+        ..Default::default()
+    };
+    let columns = "ColumnIndex for 11 columns: c0, c1, c2, c3, c4, ..., c7, c8, c9, c10, c11";
+    assert_eq!(
+        layout.describe(&reads).unwrap(),
+        format!(
+            "110B {columns}, 10 Row Groups: 0, 2, 3, 4, 5, 6, 7, 8, 9, 10; 11B {columns}, 1 Row Group: 1"
+        )
+    );
+    let first_ten = 0..10;
+    assert_eq!(
+        layout.describe(std::slice::from_ref(&first_ten)).as_deref(),
+        Some(
+            "10B ColumnIndex for 10 columns: c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, 1 Row Group: 0"
+        )
+    );
+}
+
+#[test]
+fn sizes_count_only_the_requested_bytes_in_each_region() {
+    let layout = Layout {
+        size: 3_000_000_008,
+        regions: Some(
+            vec![layout::Region {
+                range: 1_000..3_000_000_000,
+                group: 0,
+                kind: 1,
+                column: "x".into(),
+            }]
+            .into(),
+        ),
+        ..Default::default()
+    };
+    for (reads, size) in [
+        (vec![100..1_500, 1_300..1_750, 2_000..2_500], "1.25KB"),
+        (vec![0..80_001_000, 1_000..2_000], "80MB"),
+        (vec![0..1_250_001_000, 1_000..2_000], "1.25GB"),
+    ] {
+        assert_eq!(
+            layout.describe(&reads).unwrap(),
+            format!("{size} ColumnIndex for 1 column: x, 1 Row Group: 0")
+        );
+    }
 }
 
 #[test]
@@ -278,7 +348,7 @@ async fn reads_use_the_registered_cache_and_one_inner_call() {
             "footer fetch",
             "footer fetch",
             NO_INFO,
-            "DataPages for columns S2, S4, Row Group 1",
+            "2B DataPages for 2 columns: S2, S4, 1 Row Group: 1",
             NO_INFO,
             NO_INFO,
             NO_INFO
@@ -319,14 +389,17 @@ async fn parsed_layout_survives_metadata_eviction_and_restart() {
             .unwrap()
             .describe(std::slice::from_ref(&page))
     };
-    let expected = "OffsetIndex for column S1, Row Group 0";
-    assert_eq!(describe(&ranges).as_deref(), Some(expected));
+    let expected = format!(
+        "{}B OffsetIndex for 1 column: S1, 1 Row Group: 0",
+        page.end - page.start
+    );
+    assert_eq!(describe(&ranges).as_deref(), Some(expected.as_str()));
 
     let dir = tempfile::tempdir().unwrap();
     let snapshot = dir.path().join("ranges.parquet");
     ranges.save(&snapshot).unwrap();
     let restored = RangeCache::open(&snapshot, 2).unwrap();
-    assert_eq!(describe(&restored).as_deref(), Some(expected));
+    assert_eq!(describe(&restored).as_deref(), Some(expected.as_str()));
     assert!(
         restored
             .lookup(&Key {
